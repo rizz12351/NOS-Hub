@@ -1657,7 +1657,9 @@ local function makeConfigSnapshot()
 
         AUTO_HOP = AutoHopEnabled,
         PERFORMANCE_MODE = PerformanceMode,
-        THEME = CurrentThemeName
+        THEME = CurrentThemeName,
+
+        FARMING_ENABLED = _G.NOSStockingRunning == true
     }
 end
 
@@ -1683,6 +1685,10 @@ local ConfigNameBox
 local ConfigList
 local ConfigListLayout
 local RefreshConfigList
+
+local PendingFarmState = nil
+local startFarm
+local stopFarm
 
 local function applyConfigData(data)
     if type(data) ~= "table" then
@@ -1790,6 +1796,21 @@ local function applyConfigData(data)
 
     if type(data.ESP_ENABLED) == "boolean" then
         setESP(data.ESP_ENABLED)
+    end
+
+    if type(data.FARMING_ENABLED) == "boolean" then
+        PendingFarmState = data.FARMING_ENABLED
+
+        if RegistryReady and startFarm and stopFarm then
+            local shouldFarm = PendingFarmState
+            PendingFarmState = nil
+
+            if shouldFarm then
+                startFarm()
+            else
+                stopFarm()
+            end
+        end
     end
 
     return true
@@ -2401,7 +2422,7 @@ local function performServerHop()
     end)
 end
 
-local function startFarm()
+startFarm = function()
     if _G.NOSStockingRunning then
         return
     end
@@ -2494,7 +2515,7 @@ local function startFarm()
     end)
 end
 
-local function stopFarm()
+stopFarm = function()
     _G.NOSStockingRunning = false
     _G.NOSStockingRunId += 1
 
@@ -2580,7 +2601,20 @@ task.spawn(function()
                 refreshESPObjects()
             end
 
-            if SharedEnv.NOSAutoStartFarm == true then
+            if PendingFarmState ~= nil then
+                local shouldFarm = PendingFarmState
+                PendingFarmState = nil
+
+                task.wait(1)
+
+                if ScreenGui.Parent then
+                    if shouldFarm then
+                        startFarm()
+                    else
+                        stopFarm()
+                    end
+                end
+            elseif SharedEnv.NOSAutoStartFarm == true then
                 SharedEnv.NOSAutoStartFarm = false
 
                 task.wait(1)
