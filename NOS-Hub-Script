@@ -6,6 +6,7 @@ local UserInputService = game:GetService("UserInputService")
 local Stats = game:GetService("Stats")
 local Lighting = game:GetService("Lighting")
 local TeleportService = game:GetService("TeleportService")
+local HttpService = game:GetService("HttpService")
 
 local Player = Players.LocalPlayer
 local PlayerGui = Player:WaitForChild("PlayerGui")
@@ -371,6 +372,7 @@ local FarmPage = makePage("FarmPage", Content)
 local ESPPage = makePage("ESPPage", Content)
 local StatsPage = makePage("StatsPage", Content)
 local SettingsPage = makePage("SettingsPage", Content)
+local ConfigsPage = makePage("ConfigsPage", Content)
 
 local function navButton(text, y)
     local button = makeButton(
@@ -395,12 +397,14 @@ local FarmNav = navButton("  Stocking Farm", 39)
 local ESPNav = navButton("  Stocking ESP", 84)
 local StatsNav = navButton("  Statistics", 129)
 local SettingsNav = navButton("  Settings", 174)
+local ConfigsNav = navButton("  Configs", 219)
 
 local Pages = {
     FarmPage,
     ESPPage,
     StatsPage,
-    SettingsPage
+    SettingsPage,
+    ConfigsPage
 }
 
 local function showPage(page)
@@ -419,7 +423,8 @@ local function showPage(page)
         [FarmPage] = FarmNav,
         [ESPPage] = ESPNav,
         [StatsPage] = StatsNav,
-        [SettingsPage] = SettingsNav
+        [SettingsPage] = SettingsNav,
+        [ConfigsPage] = ConfigsNav
     }
 
     for target, button in pairs(buttons) do
@@ -445,6 +450,10 @@ end)
 
 SettingsNav.MouseButton1Click:Connect(function()
     showPage(SettingsPage)
+end)
+
+ConfigsNav.MouseButton1Click:Connect(function()
+    showPage(ConfigsPage)
 end)
 
 makeLabel(
@@ -637,6 +646,8 @@ makeLabel(
     10, Theme.Muted
 ).Font = Enum.Font.GothamBold
 
+local FarmRefreshers = {}
+
 local function makeStepper(parent, labelText, y, configKey, minimum, maximum, step, suffix)
     makeLabel(
         parent, labelText,
@@ -690,11 +701,11 @@ local function makeStepper(parent, labelText, y, configKey, minimum, maximum, st
     return refresh
 end
 
-makeStepper(FarmConfigCard, "Scan radius", 39, "MAX_DISTANCE", 500, 15000, 500, " studs")
-makeStepper(FarmConfigCard, "Scan delay", 78, "SCAN_DELAY", 0.05, 2, 0.05, "s")
-makeStepper(FarmConfigCard, "Visit duration", 117, "TARGET_WAIT", 0.2, 10, 0.2, "s")
-makeStepper(FarmConfigCard, "Retry delay", 156, "RETRY_AFTER", 1, 60, 1, "s")
-makeStepper(FarmConfigCard, "Scan spacing", 195, "MIN_SCAN_DISTANCE", 100, 3000, 100, " studs")
+FarmRefreshers.MAX_DISTANCE = makeStepper(FarmConfigCard, "Scan radius", 39, "MAX_DISTANCE", 500, 15000, 500, " studs")
+FarmRefreshers.SCAN_DELAY = makeStepper(FarmConfigCard, "Scan delay", 78, "SCAN_DELAY", 0.05, 2, 0.05, "s")
+FarmRefreshers.TARGET_WAIT = makeStepper(FarmConfigCard, "Visit duration", 117, "TARGET_WAIT", 0.2, 10, 0.2, "s")
+FarmRefreshers.RETRY_AFTER = makeStepper(FarmConfigCard, "Retry delay", 156, "RETRY_AFTER", 1, 60, 1, "s")
+FarmRefreshers.MIN_SCAN_DISTANCE = makeStepper(FarmConfigCard, "Scan spacing", 195, "MIN_SCAN_DISTANCE", 100, 3000, 100, " studs")
 
 makeLabel(
     ESPPage, "Stocking ESP",
@@ -1052,10 +1063,12 @@ local function makeESPTransparencyControl(labelText, y, configKey)
         CONFIG[configKey] = math.clamp(CONFIG[configKey] + 0.05, 0, 1)
         refresh()
     end)
+
+    return refresh
 end
 
-makeESPTransparencyControl("Fill transparency", 125, "ESP_FILL_TRANSPARENCY")
-makeESPTransparencyControl("Outline transparency", 166, "ESP_OUTLINE_TRANSPARENCY")
+local FillTransparencyRefresh = makeESPTransparencyControl("Fill transparency", 125, "ESP_FILL_TRANSPARENCY")
+local OutlineTransparencyRefresh = makeESPTransparencyControl("Outline transparency", 166, "ESP_OUTLINE_TRANSPARENCY")
 
 local ESPDistanceRefresh = makeButton(
     ESPConfigCard, "ESP range: 5000 studs",
@@ -1088,6 +1101,7 @@ end)
 
 local function setESP(enabled)
     ESPEnabled = enabled
+    CONFIG.ESP_ENABLED = enabled
     ESPToggle.Text = enabled and "ON" or "OFF"
 
     tween(ESPToggle, {
@@ -1523,6 +1537,531 @@ for name, button in pairs(ThemeButtons) do
         applyTheme(name)
     end)
 end
+
+local CONFIG_FOLDER = "NOS-Hub"
+local USER_CONFIG_FOLDER = CONFIG_FOLDER .. "/" .. tostring(Player.UserId)
+local CONFIG_FILE = USER_CONFIG_FOLDER .. "/configs.json"
+
+local ConfigStore = {
+    version = 1,
+    configs = {}
+}
+
+local function ensureConfigFolders()
+    if type(makefolder) ~= "function" then
+        return false, "File saving is not supported by this executor."
+    end
+
+    pcall(function()
+        if type(isfolder) ~= "function" or not isfolder(CONFIG_FOLDER) then
+            makefolder(CONFIG_FOLDER)
+        end
+    end)
+
+    pcall(function()
+        if type(isfolder) ~= "function" or not isfolder(USER_CONFIG_FOLDER) then
+            makefolder(USER_CONFIG_FOLDER)
+        end
+    end)
+
+    if type(isfolder) == "function" then
+        local success, exists = pcall(function()
+            return isfolder(USER_CONFIG_FOLDER)
+        end)
+
+        if not success or not exists then
+            return false, "Could not create the config folder."
+        end
+    end
+
+    return true
+end
+
+local function loadConfigStore()
+    local folderSuccess, folderError = ensureConfigFolders()
+
+    if not folderSuccess then
+        return false, folderError
+    end
+
+    if type(isfile) == "function" and type(readfile) == "function" then
+        local success, exists = pcall(function()
+            return isfile(CONFIG_FILE)
+        end)
+
+        if success and exists then
+            local readSuccess, contents = pcall(function()
+                return readfile(CONFIG_FILE)
+            end)
+
+            if readSuccess and type(contents) == "string" and contents ~= "" then
+                local decodeSuccess, decoded = pcall(function()
+                    return HttpService:JSONDecode(contents)
+                end)
+
+                if decodeSuccess and type(decoded) == "table" then
+                    if type(decoded.configs) == "table" then
+                        ConfigStore = decoded
+                        return true
+                    end
+                end
+            end
+        end
+    end
+
+    return true
+end
+
+local function writeConfigStore()
+    local folderSuccess, folderError = ensureConfigFolders()
+
+    if not folderSuccess then
+        return false, folderError
+    end
+
+    if type(writefile) ~= "function" then
+        return false, "File saving is not supported by this executor."
+    end
+
+    local success, errorMessage = pcall(function()
+        writefile(CONFIG_FILE, HttpService:JSONEncode(ConfigStore))
+    end)
+
+    if not success then
+        return false, tostring(errorMessage)
+    end
+
+    return true
+end
+
+local function makeConfigSnapshot()
+    return {
+        MAX_DISTANCE = CONFIG.MAX_DISTANCE,
+        MIN_SCAN_DISTANCE = CONFIG.MIN_SCAN_DISTANCE,
+        SCAN_DELAY = CONFIG.SCAN_DELAY,
+        TARGET_WAIT = CONFIG.TARGET_WAIT,
+        RETRY_AFTER = CONFIG.RETRY_AFTER,
+
+        ESP_ENABLED = ESPEnabled,
+        ESP_COLOR = CurrentESPColor,
+        ESP_MAX_DISTANCE = CONFIG.ESP_MAX_DISTANCE,
+        ESP_FILL_TRANSPARENCY = CONFIG.ESP_FILL_TRANSPARENCY,
+        ESP_OUTLINE_TRANSPARENCY = CONFIG.ESP_OUTLINE_TRANSPARENCY,
+        ESP_SHOW_DISTANCE = CONFIG.ESP_SHOW_DISTANCE,
+
+        AUTO_HOP = AutoHopEnabled,
+        PERFORMANCE_MODE = PerformanceMode,
+        THEME = CurrentThemeName
+    }
+end
+
+local function validConfigName(name)
+    if type(name) ~= "string" then
+        return nil
+    end
+
+    name = name:gsub("^%s+", ""):gsub("%s+$", "")
+    name = name:gsub("[%c\\/:*?\"<>|]", "")
+    name = name:sub(1, 24)
+    name = name:gsub("^%s+", ""):gsub("%s+$", "")
+
+    if name == "" then
+        return nil
+    end
+
+    return name
+end
+
+local ConfigStatus
+local ConfigNameBox
+local ConfigList
+local ConfigListLayout
+local RefreshConfigList
+
+local function applyConfigData(data)
+    if type(data) ~= "table" then
+        return false, "This config is invalid."
+    end
+
+    local function validNumber(value, minimum, maximum)
+        return type(value) == "number"
+            and value == value
+            and value >= minimum
+            and value <= maximum
+    end
+
+    if validNumber(data.MAX_DISTANCE, 500, 15000) then
+        CONFIG.MAX_DISTANCE = data.MAX_DISTANCE
+    end
+
+    if validNumber(data.MIN_SCAN_DISTANCE, 100, 3000) then
+        CONFIG.MIN_SCAN_DISTANCE = data.MIN_SCAN_DISTANCE
+    end
+
+    if validNumber(data.SCAN_DELAY, 0.05, 2) then
+        CONFIG.SCAN_DELAY = data.SCAN_DELAY
+    end
+
+    if validNumber(data.TARGET_WAIT, 0.2, 10) then
+        CONFIG.TARGET_WAIT = data.TARGET_WAIT
+    end
+
+    if validNumber(data.RETRY_AFTER, 1, 60) then
+        CONFIG.RETRY_AFTER = data.RETRY_AFTER
+    end
+
+    if validNumber(data.ESP_MAX_DISTANCE, 1000, 15000) then
+        CONFIG.ESP_MAX_DISTANCE = data.ESP_MAX_DISTANCE
+    end
+
+    if validNumber(data.ESP_FILL_TRANSPARENCY, 0, 1) then
+        CONFIG.ESP_FILL_TRANSPARENCY = data.ESP_FILL_TRANSPARENCY
+    end
+
+    if validNumber(data.ESP_OUTLINE_TRANSPARENCY, 0, 1) then
+        CONFIG.ESP_OUTLINE_TRANSPARENCY = data.ESP_OUTLINE_TRANSPARENCY
+    end
+
+    if type(data.ESP_SHOW_DISTANCE) == "boolean" then
+        CONFIG.ESP_SHOW_DISTANCE = data.ESP_SHOW_DISTANCE
+    end
+
+    if type(data.AUTO_HOP) == "boolean" then
+        AutoHopEnabled = data.AUTO_HOP
+        SharedEnv.NOSAutoHopEnabled = AutoHopEnabled
+    end
+
+    if type(data.ESP_COLOR) == "number" then
+        CurrentESPColor = math.clamp(math.floor(data.ESP_COLOR), 1, #ESPColors)
+    end
+
+    for _, refresh in pairs(FarmRefreshers) do
+        if type(refresh) == "function" then
+            refresh()
+        end
+    end
+
+    FillTransparencyRefresh()
+    OutlineTransparencyRefresh()
+
+    AutoHopToggle.Text = AutoHopEnabled and "ON" or "OFF"
+    AutoHopToggle.BackgroundColor3 = AutoHopEnabled and Theme.Success or Theme.Secondary
+
+    ESPColorButton.Text = "Color: " .. ESPColors[CurrentESPColor].Name
+    DistanceToggle.Text = CONFIG.ESP_SHOW_DISTANCE
+        and "Distance labels: ON"
+        or "Distance labels: OFF"
+
+    ESPDistanceRefresh.Text = "ESP range: "
+        .. tostring(CONFIG.ESP_MAX_DISTANCE)
+        .. " studs"
+
+    for _, label in pairs(DistanceLabels) do
+        if label and label.Parent then
+            label.MaxDistance = CONFIG.ESP_MAX_DISTANCE
+        end
+    end
+
+    refreshESPColors()
+
+    if ESPEnabled then
+        for object in pairs(StockingRegistry) do
+            if CONFIG.ESP_SHOW_DISTANCE then
+                createDistanceLabel(object)
+            else
+                removeDistanceLabel(object)
+            end
+        end
+    end
+
+    if type(data.PERFORMANCE_MODE) == "boolean" then
+        setPerformanceMode(data.PERFORMANCE_MODE)
+    end
+
+    if type(data.THEME) == "string" and Themes[data.THEME] then
+        applyTheme(data.THEME)
+    end
+
+    if type(data.ESP_ENABLED) == "boolean" then
+        setESP(data.ESP_ENABLED)
+    end
+
+    return true
+end
+
+local function clearConfigRows()
+    for _, child in ipairs(ConfigList:GetChildren()) do
+        if child ~= ConfigListLayout then
+            child:Destroy()
+        end
+    end
+end
+
+RefreshConfigList = function()
+    if not ConfigList or not ConfigList.Parent then
+        return
+    end
+
+    clearConfigRows()
+
+    local names = {}
+
+    for name in pairs(ConfigStore.configs) do
+        if type(name) == "string" then
+            table.insert(names, name)
+        end
+    end
+
+    table.sort(names, function(a, b)
+        return string.lower(a) < string.lower(b)
+    end)
+
+    if #names == 0 then
+        local empty = create("TextLabel", {
+            Size = UDim2.new(1, -8, 0, 35),
+            BackgroundTransparency = 1,
+            Text = "No saved configs yet.",
+            TextColor3 = Theme.Muted,
+            TextSize = 11,
+            Font = Enum.Font.Gotham,
+            TextXAlignment = Enum.TextXAlignment.Center
+        }, ConfigList)
+
+        table.insert(ThemedLabels, {
+            Object = empty,
+            Muted = true
+        })
+    else
+        for _, configName in ipairs(names) do
+            local row = create("Frame", {
+                Size = UDim2.new(1, -8, 0, 38),
+                BackgroundColor3 = Theme.Secondary,
+                BorderSizePixel = 0
+            }, ConfigList)
+
+            round(row, 8)
+
+            local nameLabel = makeLabel(
+                row,
+                configName,
+                UDim2.new(1, -145, 1, 0),
+                UDim2.fromOffset(10, 0),
+                11
+            )
+
+            nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+
+            local loadButton = makeButton(
+                row,
+                "LOAD",
+                UDim2.fromOffset(52, 27),
+                UDim2.new(1, -116, 0.5, -13),
+                Theme.Accent
+            )
+
+            local deleteButton = makeButton(
+                row,
+                "DELETE",
+                UDim2.fromOffset(56, 27),
+                UDim2.new(1, -60, 0.5, -13),
+                Color3.fromRGB(170, 60, 75)
+            )
+
+            loadButton.MouseButton1Click:Connect(function()
+                local savedData = ConfigStore.configs[configName]
+
+                if not savedData then
+                    ConfigStatus.Text = "Config not found."
+                    return
+                end
+
+                local success, message = applyConfigData(savedData)
+
+                if success then
+                    ConfigStatus.Text = "Loaded: " .. configName
+                else
+                    ConfigStatus.Text = message or "Could not load config."
+                end
+            end)
+
+            deleteButton.MouseButton1Click:Connect(function()
+                ConfigStore.configs[configName] = nil
+
+                local success, message = writeConfigStore()
+
+                if success then
+                    ConfigStatus.Text = "Deleted: " .. configName
+                    RefreshConfigList()
+                else
+                    ConfigStatus.Text = "Delete failed: " .. tostring(message)
+                end
+            end)
+        end
+    end
+
+    task.defer(function()
+        if ConfigList and ConfigList.Parent and ConfigListLayout then
+            ConfigList.CanvasSize = UDim2.new(
+                0,
+                0,
+                0,
+                ConfigListLayout.AbsoluteContentSize.Y + 6
+            )
+        end
+    end)
+end
+
+makeLabel(
+    ConfigsPage, "Configs",
+    UDim2.new(1, -20, 0, 28),
+    UDim2.fromOffset(4, 5),
+    19
+).Font = Enum.Font.GothamBold
+
+makeLabel(
+    ConfigsPage,
+    "Save, load, and manage your personal settings.",
+    UDim2.new(1, -20, 0, 22),
+    UDim2.fromOffset(4, 32),
+    10, Theme.Muted
+)
+
+local SaveConfigCard = makeCard(
+    ConfigsPage,
+    UDim2.fromOffset(0, 65),
+    115
+)
+
+makeLabel(
+    SaveConfigCard,
+    "SAVE CURRENT CONFIG",
+    UDim2.new(1, -20, 0, 18),
+    UDim2.fromOffset(14, 8),
+    9, Theme.Muted
+).Font = Enum.Font.GothamBold
+
+ConfigNameBox = create("TextBox", {
+    Size = UDim2.new(1, -125, 0, 34),
+    Position = UDim2.fromOffset(14, 37),
+    BackgroundColor3 = Theme.Secondary,
+    BorderSizePixel = 0,
+    Text = "",
+    PlaceholderText = "Config name...",
+    PlaceholderColor3 = Theme.Muted,
+    TextColor3 = Theme.Text,
+    TextSize = 11,
+    Font = Enum.Font.Gotham,
+    ClearTextOnFocus = false
+}, SaveConfigCard)
+
+round(ConfigNameBox, 8)
+outline(ConfigNameBox, Theme.Secondary)
+
+local SaveConfigButton = makeButton(
+    SaveConfigCard,
+    "SAVE",
+    UDim2.fromOffset(88, 34),
+    UDim2.new(1, -102, 0, 37),
+    Theme.Accent
+)
+
+ConfigStatus = makeLabel(
+    SaveConfigCard,
+    "Configs are saved separately for your player.",
+    UDim2.new(1, -28, 0, 20),
+    UDim2.fromOffset(14, 78),
+    9, Theme.Muted
+)
+
+local SavedConfigsCard = makeCard(
+    ConfigsPage,
+    UDim2.fromOffset(0, 192),
+    245
+)
+
+makeLabel(
+    SavedConfigsCard,
+    "SAVED CONFIGURATIONS",
+    UDim2.new(1, -100, 0, 20),
+    UDim2.fromOffset(14, 8),
+    9, Theme.Muted
+).Font = Enum.Font.GothamBold
+
+local RefreshConfigsButton = makeButton(
+    SavedConfigsCard,
+    "REFRESH",
+    UDim2.fromOffset(72, 26),
+    UDim2.new(1, -86, 0, 5)
+)
+
+ConfigList = create("ScrollingFrame", {
+    Size = UDim2.new(1, -20, 1, -45),
+    Position = UDim2.fromOffset(10, 38),
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    ScrollBarThickness = 3,
+    ScrollBarImageColor3 = Theme.Accent,
+    CanvasSize = UDim2.new(0, 0, 0, 0),
+    AutomaticCanvasSize = Enum.AutomaticSize.Y
+}, SavedConfigsCard)
+
+ConfigListLayout = create("UIListLayout", {
+    Padding = UDim.new(0, 6),
+    SortOrder = Enum.SortOrder.LayoutOrder
+}, ConfigList)
+
+ConfigListLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+    if ConfigList and ConfigList.Parent then
+        ConfigList.CanvasSize = UDim2.new(
+            0,
+            0,
+            0,
+            ConfigListLayout.AbsoluteContentSize.Y + 6
+        )
+    end
+end)
+
+SaveConfigButton.MouseButton1Click:Connect(function()
+    local configName = validConfigName(ConfigNameBox.Text)
+
+    if not configName then
+        ConfigStatus.Text = "Enter a valid config name."
+        return
+    end
+
+    ConfigStore.configs[configName] = makeConfigSnapshot()
+
+    local success, message = writeConfigStore()
+
+    if success then
+        ConfigStatus.Text = "Saved: " .. configName
+        ConfigNameBox.Text = ""
+        RefreshConfigList()
+    else
+        ConfigStatus.Text = "Save failed: " .. tostring(message)
+    end
+end)
+
+RefreshConfigsButton.MouseButton1Click:Connect(function()
+    local success, message = loadConfigStore()
+
+    if success then
+        ConfigStatus.Text = "Config list refreshed."
+        RefreshConfigList()
+    else
+        ConfigStatus.Text = tostring(message)
+    end
+end)
+
+local configLoadSuccess, configLoadMessage = loadConfigStore()
+
+if configLoadSuccess then
+    ConfigStatus.Text = "Configs are saved separately for your player."
+else
+    ConfigStatus.Text = tostring(configLoadMessage)
+end
+
+RefreshConfigList()
 
 local function registerStocking(object)
     if not object or not object.Parent then
