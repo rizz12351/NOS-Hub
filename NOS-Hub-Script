@@ -1,0 +1,2311 @@
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local Stats = game:GetService("Stats")
+local Lighting = game:GetService("Lighting")
+local TeleportService = game:GetService("TeleportService")
+
+local Player = Players.LocalPlayer
+local PlayerGui = Player:WaitForChild("PlayerGui")
+local random = Random.new()
+
+local HOP_DELAY = 30
+local SERVER_HOP_URL = "https://raw.githubusercontent.com/LeoKholYt/roblox/main/lk_serverhop.lua"
+
+local SharedEnv = _G
+
+pcall(function()
+    if getgenv then
+        SharedEnv = getgenv()
+    end
+end)
+
+SharedEnv.NOSAutoHopEnabled = SharedEnv.NOSAutoHopEnabled ~= false
+SharedEnv.NOSAutoStartFarm = SharedEnv.NOSAutoStartFarm == true
+
+local AutoHopEnabled = SharedEnv.NOSAutoHopEnabled
+local HopInProgress = false
+local HopGeneration = 0
+
+local CONFIG = {
+    STOCKING_NAME = "Winterfest2026Stocking",
+
+    MAP_CENTER = Vector3.new(0, 0, 0),
+    MAX_DISTANCE = 5000,
+    MOVE_HEIGHT = 3,
+    MIN_SCAN_DISTANCE = 1000,
+
+    SCAN_DELAY = 0.35,
+    TARGET_WAIT = 1.5,
+    RETRY_AFTER = 10,
+
+    REGISTRY_BATCH_SIZE = 300,
+    PERFORMANCE_BATCH_SIZE = 400,
+
+    REGISTRY_REPAIR_INTERVAL = 6,
+
+    ESP_MAX_DISTANCE = 5000,
+    ESP_UPDATE_RATE = 0.25,
+    ESP_FILL_TRANSPARENCY = 0.25,
+    ESP_OUTLINE_TRANSPARENCY = 0,
+
+    ESP_FILL_COLOR = Color3.fromRGB(255, 50, 50),
+    ESP_OUTLINE_COLOR = Color3.new(1, 1, 1),
+
+    ESP_SHOW_DISTANCE = true,
+    ESP_ENABLED = false
+}
+
+local Themes = {
+    Ruby = {
+        Main = Color3.fromRGB(20, 15, 23),
+        Panel = Color3.fromRGB(31, 20, 30),
+        Secondary = Color3.fromRGB(45, 28, 40),
+        Accent = Color3.fromRGB(210, 55, 85),
+        Text = Color3.fromRGB(250, 240, 245),
+        Muted = Color3.fromRGB(165, 135, 150),
+        Success = Color3.fromRGB(75, 190, 130)
+    },
+
+    Rose = {
+        Main = Color3.fromRGB(25, 17, 24),
+        Panel = Color3.fromRGB(39, 25, 36),
+        Secondary = Color3.fromRGB(55, 34, 48),
+        Accent = Color3.fromRGB(235, 115, 160),
+        Text = Color3.fromRGB(255, 240, 248),
+        Muted = Color3.fromRGB(175, 140, 160),
+        Success = Color3.fromRGB(90, 200, 150)
+    },
+
+    Snowy = {
+        Main = Color3.fromRGB(15, 23, 34),
+        Panel = Color3.fromRGB(24, 37, 53),
+        Secondary = Color3.fromRGB(36, 53, 73),
+        Accent = Color3.fromRGB(115, 195, 255),
+        Text = Color3.fromRGB(240, 248, 255),
+        Muted = Color3.fromRGB(145, 175, 200),
+        Success = Color3.fromRGB(90, 210, 160)
+    },
+
+    Crystal = {
+        Main = Color3.fromRGB(18, 19, 32),
+        Panel = Color3.fromRGB(29, 31, 51),
+        Secondary = Color3.fromRGB(43, 46, 72),
+        Accent = Color3.fromRGB(155, 140, 255),
+        Text = Color3.fromRGB(245, 243, 255),
+        Muted = Color3.fromRGB(160, 155, 195),
+        Success = Color3.fromRGB(100, 215, 175)
+    },
+
+    Midnight = {
+        Main = Color3.fromRGB(12, 15, 24),
+        Panel = Color3.fromRGB(20, 25, 38),
+        Secondary = Color3.fromRGB(31, 39, 57),
+        Accent = Color3.fromRGB(100, 120, 255),
+        Text = Color3.fromRGB(240, 243, 255),
+        Muted = Color3.fromRGB(140, 150, 180),
+        Success = Color3.fromRGB(90, 200, 145)
+    },
+
+    Emerald = {
+        Main = Color3.fromRGB(14, 23, 21),
+        Panel = Color3.fromRGB(22, 38, 33),
+        Secondary = Color3.fromRGB(34, 54, 46),
+        Accent = Color3.fromRGB(70, 200, 145),
+        Text = Color3.fromRGB(235, 250, 242),
+        Muted = Color3.fromRGB(135, 175, 155),
+        Success = Color3.fromRGB(90, 220, 155)
+    }
+}
+
+local CurrentThemeName = "Snowy"
+local Theme = Themes[CurrentThemeName]
+
+_G.NOSStockingRunning = false
+_G.NOSStockingRunId = (_G.NOSStockingRunId or 0) + 1
+
+local ESPEnabled = CONFIG.ESP_ENABLED
+local PerformanceMode = false
+local minimized = false
+
+local TotalVisits = 0
+local LastStockingFound = os.clock()
+local CurrentTargetName = "None"
+local ScanStartedAt = 0
+
+local oldGui = PlayerGui:FindFirstChild("NOS-Hub")
+
+if oldGui then
+    oldGui:Destroy()
+end
+
+local ThemedLabels = {}
+local ThemedButtons = {}
+local ThemedCards = {}
+
+local function create(className, properties, parent)
+    local object = Instance.new(className)
+
+    for property, value in pairs(properties) do
+        object[property] = value
+    end
+
+    object.Parent = parent
+    return object
+end
+
+local function round(object, radius)
+    create("UICorner", {
+        CornerRadius = UDim.new(0, radius or 10)
+    }, object)
+end
+
+local function outline(object, color, transparency)
+    return create("UIStroke", {
+        Color = color or Theme.Secondary,
+        Transparency = transparency or 0,
+        Thickness = 1
+    }, object)
+end
+
+local function tween(object, properties, duration)
+    if not object or not object.Parent then
+        return
+    end
+
+    local animation = TweenService:Create(
+        object,
+        TweenInfo.new(
+            duration or 0.2,
+            Enum.EasingStyle.Quart,
+            Enum.EasingDirection.Out
+        ),
+        properties
+    )
+
+    animation:Play()
+    return animation
+end
+
+local function makeLabel(parent, text, size, position, textSize, color)
+    local object = create("TextLabel", {
+        BackgroundTransparency = 1,
+        Size = size,
+        Position = position,
+        Font = Enum.Font.Gotham,
+        Text = text,
+        TextSize = textSize or 13,
+        TextColor3 = color or Theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center
+    }, parent)
+
+    table.insert(ThemedLabels, {
+        Object = object,
+        Muted = color == Theme.Muted
+    })
+
+    return object
+end
+
+local function makeButton(parent, text, size, position, background)
+    local object = create("TextButton", {
+        Size = size,
+        Position = position,
+        BackgroundColor3 = background or Theme.Secondary,
+        BorderSizePixel = 0,
+        Text = text,
+        TextColor3 = Theme.Text,
+        TextSize = 12,
+        Font = Enum.Font.GothamSemibold,
+        AutoButtonColor = false
+    }, parent)
+
+    round(object, 9)
+    table.insert(ThemedButtons, object)
+
+    object.MouseEnter:Connect(function()
+        if object.Parent then
+            tween(object, {
+                BackgroundTransparency = 0.12
+            }, 0.15)
+        end
+    end)
+
+    object.MouseLeave:Connect(function()
+        if object.Parent then
+            tween(object, {
+                BackgroundTransparency = 0
+            }, 0.15)
+        end
+    end)
+
+    return object
+end
+
+local function makeCard(parent, position, height)
+    local card = create("Frame", {
+        Size = UDim2.new(1, -12, 0, height),
+        Position = position,
+        BackgroundColor3 = Theme.Panel,
+        BorderSizePixel = 0
+    }, parent)
+
+    round(card, 11)
+
+    local border = outline(card, Theme.Secondary)
+
+    table.insert(ThemedCards, {
+        Object = card,
+        Border = border
+    })
+
+    return card
+end
+
+local function makePage(name, parent)
+    return create("ScrollingFrame", {
+        Name = name,
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 3,
+        ScrollBarImageColor3 = Theme.Accent,
+        CanvasSize = UDim2.new(0, 0, 0, 0),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        Visible = false
+    }, parent)
+end
+
+local ScreenGui = create("ScreenGui", {
+    Name = "NOS-Hub",
+    ResetOnSpawn = false,
+    IgnoreGuiInset = false,
+    DisplayOrder = 20,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+}, PlayerGui)
+
+local Main = create("Frame", {
+    Name = "Main",
+    Size = UDim2.fromOffset(590, 390),
+    Position = UDim2.new(0.5, -295, 0.5, -195),
+    BackgroundColor3 = Theme.Main,
+    BorderSizePixel = 0
+}, ScreenGui)
+
+round(Main, 14)
+local MainStroke = outline(Main, Theme.Secondary)
+
+create("UIScale", {
+    Scale = 1
+}, Main)
+
+local TopBar = create("Frame", {
+    Size = UDim2.new(1, 0, 0, 60),
+    BackgroundColor3 = Theme.Panel,
+    BorderSizePixel = 0
+}, Main)
+
+round(TopBar, 14)
+
+local Logo = makeLabel(
+    TopBar, "NOS",
+    UDim2.fromOffset(50, 30),
+    UDim2.fromOffset(18, 8),
+    21, Theme.Accent
+)
+
+Logo.Font = Enum.Font.GothamBlack
+
+local HubTitle = makeLabel(
+    TopBar, "NOS-Hub",
+    UDim2.fromOffset(150, 22),
+    UDim2.fromOffset(68, 9),
+    15
+)
+
+HubTitle.Font = Enum.Font.GothamBold
+
+makeLabel(
+    TopBar,
+    "WINTERFEST 2026  |  3.0",
+    UDim2.fromOffset(180, 17),
+    UDim2.fromOffset(69, 31),
+    9, Theme.Muted
+)
+
+local MinimizeButton = makeButton(
+    TopBar, "−",
+    UDim2.fromOffset(32, 30),
+    UDim2.new(1, -78, 0, 15)
+)
+
+MinimizeButton.TextSize = 19
+
+local CloseButton = makeButton(
+    TopBar, "×",
+    UDim2.fromOffset(32, 30),
+    UDim2.new(1, -38, 0, 15)
+)
+
+CloseButton.TextSize = 19
+
+local Navigation = create("Frame", {
+    Size = UDim2.new(0, 145, 1, -75),
+    Position = UDim2.fromOffset(12, 68),
+    BackgroundColor3 = Theme.Panel,
+    BorderSizePixel = 0
+}, Main)
+
+round(Navigation, 11)
+
+local Content = create("Frame", {
+    Size = UDim2.new(1, -173, 1, -80),
+    Position = UDim2.fromOffset(160, 70),
+    BackgroundTransparency = 1
+}, Main)
+
+local FarmPage = makePage("FarmPage", Content)
+local ESPPage = makePage("ESPPage", Content)
+local StatsPage = makePage("StatsPage", Content)
+local SettingsPage = makePage("SettingsPage", Content)
+
+local function navButton(text, y)
+    local button = makeButton(
+        Navigation, text,
+        UDim2.new(1, -16, 0, 39),
+        UDim2.fromOffset(8, y)
+    )
+
+    button.TextXAlignment = Enum.TextXAlignment.Left
+    button.TextSize = 12
+    return button
+end
+
+makeLabel(
+    Navigation, "MENU",
+    UDim2.new(1, -20, 0, 20),
+    UDim2.fromOffset(13, 12),
+    9, Theme.Muted
+).Font = Enum.Font.GothamBold
+
+local FarmNav = navButton("  Stocking Farm", 39)
+local ESPNav = navButton("  Stocking ESP", 84)
+local StatsNav = navButton("  Statistics", 129)
+local SettingsNav = navButton("  Settings", 174)
+
+local Pages = {
+    FarmPage,
+    ESPPage,
+    StatsPage,
+    SettingsPage
+}
+
+local function showPage(page)
+    for _, other in ipairs(Pages) do
+        other.Visible = false
+    end
+
+    page.Visible = true
+    page.Position = UDim2.fromOffset(8, 0)
+
+    tween(page, {
+        Position = UDim2.fromOffset(0, 0)
+    }, 0.2)
+
+    local buttons = {
+        [FarmPage] = FarmNav,
+        [ESPPage] = ESPNav,
+        [StatsPage] = StatsNav,
+        [SettingsPage] = SettingsNav
+    }
+
+    for target, button in pairs(buttons) do
+        tween(button, {
+            BackgroundColor3 = target == page
+                and Theme.Accent
+                or Theme.Secondary
+        }, 0.18)
+    end
+end
+
+FarmNav.MouseButton1Click:Connect(function()
+    showPage(FarmPage)
+end)
+
+ESPNav.MouseButton1Click:Connect(function()
+    showPage(ESPPage)
+end)
+
+StatsNav.MouseButton1Click:Connect(function()
+    showPage(StatsPage)
+end)
+
+SettingsNav.MouseButton1Click:Connect(function()
+    showPage(SettingsPage)
+end)
+
+makeLabel(
+    FarmPage, "Stocking Farm",
+    UDim2.new(1, -20, 0, 28),
+    UDim2.fromOffset(4, 5),
+    19
+).Font = Enum.Font.GothamBold
+
+makeLabel(
+    FarmPage,
+    "Automatically search for and visit stockings.",
+    UDim2.new(1, -20, 0, 22),
+    UDim2.fromOffset(4, 32),
+    10, Theme.Muted
+)
+
+local FarmCard = makeCard(
+    FarmPage,
+    UDim2.fromOffset(0, 62),
+    145
+)
+
+makeLabel(
+    FarmCard, "FARM STATUS",
+    UDim2.new(1, -24, 0, 20),
+    UDim2.fromOffset(14, 10),
+    9, Theme.Muted
+).Font = Enum.Font.GothamBold
+
+local StatusLabel = makeLabel(
+    FarmCard, "Farm is stopped",
+    UDim2.new(1, -24, 0, 27),
+    UDim2.fromOffset(14, 33),
+    15
+)
+
+StatusLabel.Font = Enum.Font.GothamBold
+
+local StatusDot = create("Frame", {
+    Size = UDim2.fromOffset(8, 8),
+    Position = UDim2.new(1, -23, 0, 40),
+    BackgroundColor3 = Theme.Muted,
+    BorderSizePixel = 0
+}, FarmCard)
+
+round(StatusDot, 10)
+
+local FarmButton = makeButton(
+    FarmCard, "START FARMING",
+    UDim2.new(1, -28, 0, 40),
+    UDim2.fromOffset(14, 91),
+    Theme.Accent
+)
+
+FarmButton.TextSize = 12
+FarmButton.Font = Enum.Font.GothamBold
+
+local CounterCard = makeCard(
+    FarmPage,
+    UDim2.fromOffset(0, 217),
+    77
+)
+
+makeLabel(
+    CounterCard, "DETECTED",
+    UDim2.new(0.5, -15, 0, 17),
+    UDim2.fromOffset(14, 12),
+    9, Theme.Muted
+)
+
+makeLabel(
+    CounterCard, "VISITS",
+    UDim2.new(0.5, -15, 0, 17),
+    UDim2.new(0.5, 0, 0, 12),
+    9, Theme.Muted
+)
+
+local DetectedValue = makeLabel(
+    CounterCard, "0",
+    UDim2.new(0.5, -15, 0, 27),
+    UDim2.fromOffset(14, 32),
+    19
+)
+
+DetectedValue.Font = Enum.Font.GothamBold
+
+local VisitsValue = makeLabel(
+    CounterCard, "0",
+    UDim2.new(0.5, -15, 0, 27),
+    UDim2.new(0.5, 0, 0, 32),
+    19
+)
+
+VisitsValue.Font = Enum.Font.GothamBold
+
+local TargetCard = makeCard(
+    FarmPage,
+    UDim2.fromOffset(0, 304),
+    66
+)
+
+makeLabel(
+    TargetCard, "CURRENT TARGET",
+    UDim2.new(1, -20, 0, 17),
+    UDim2.fromOffset(14, 8),
+    9, Theme.Muted
+)
+
+local TargetLabel = makeLabel(
+    TargetCard, "None",
+    UDim2.new(1, -25, 0, 24),
+    UDim2.fromOffset(14, 29),
+    12
+)
+
+local TimerCard = makeCard(
+    FarmPage,
+    UDim2.fromOffset(0, 380),
+    62
+)
+
+makeLabel(
+    TimerCard, "STOCKING DETECTION TIMER",
+    UDim2.new(1, -20, 0, 17),
+    UDim2.fromOffset(14, 7),
+    9, Theme.Muted
+)
+
+local TimerLabel = makeLabel(
+    TimerCard, "Waiting for scanner...",
+    UDim2.new(1, -25, 0, 23),
+    UDim2.fromOffset(14, 29),
+    12
+)
+
+local AutoHopCard = makeCard(
+    FarmPage,
+    UDim2.fromOffset(0, 452),
+    75
+)
+
+makeLabel(
+    AutoHopCard,
+    "AUTO SERVER HOP",
+    UDim2.new(1, -100, 0, 20),
+    UDim2.fromOffset(14, 8),
+    10, Theme.Muted
+).Font = Enum.Font.GothamBold
+
+makeLabel(
+    AutoHopCard,
+    "Hop after 30 seconds without a new stocking.",
+    UDim2.new(1, -100, 0, 20),
+    UDim2.fromOffset(14, 32),
+    9, Theme.Muted
+)
+
+local AutoHopToggle = makeButton(
+    AutoHopCard,
+    AutoHopEnabled and "ON" or "OFF",
+    UDim2.fromOffset(55, 30),
+    UDim2.new(1, -69, 0, 22),
+    AutoHopEnabled and Theme.Success or Theme.Secondary
+)
+
+AutoHopToggle.MouseButton1Click:Connect(function()
+    AutoHopEnabled = not AutoHopEnabled
+    SharedEnv.NOSAutoHopEnabled = AutoHopEnabled
+
+    AutoHopToggle.Text = AutoHopEnabled and "ON" or "OFF"
+
+    tween(AutoHopToggle, {
+        BackgroundColor3 = AutoHopEnabled
+            and Theme.Success
+            or Theme.Secondary
+    }, 0.18)
+end)
+
+local FarmConfigCard = makeCard(
+    FarmPage,
+    UDim2.fromOffset(0, 539),
+    245
+)
+
+makeLabel(
+    FarmConfigCard, "FARM CONFIGURATION",
+    UDim2.new(1, -20, 0, 20),
+    UDim2.fromOffset(14, 9),
+    10, Theme.Muted
+).Font = Enum.Font.GothamBold
+
+local function makeStepper(parent, labelText, y, configKey, minimum, maximum, step, suffix)
+    makeLabel(
+        parent, labelText,
+        UDim2.new(0.55, -10, 0, 25),
+        UDim2.fromOffset(14, y),
+        11
+    )
+
+    local valueLabel = makeLabel(
+        parent,
+        tostring(CONFIG[configKey]) .. suffix,
+        UDim2.fromOffset(65, 25),
+        UDim2.new(1, -145, 0, y),
+        11
+    )
+
+    valueLabel.TextXAlignment = Enum.TextXAlignment.Center
+
+    local minus = makeButton(
+        parent, "−",
+        UDim2.fromOffset(28, 26),
+        UDim2.new(1, -75, 0, y)
+    )
+
+    local plus = makeButton(
+        parent, "+",
+        UDim2.fromOffset(28, 26),
+        UDim2.new(1, -39, 0, y)
+    )
+
+    local function refresh()
+        local value = CONFIG[configKey]
+
+        if step < 1 then
+            valueLabel.Text = string.format("%.2f", value) .. suffix
+        else
+            valueLabel.Text = tostring(value) .. suffix
+        end
+    end
+
+    minus.MouseButton1Click:Connect(function()
+        CONFIG[configKey] = math.max(minimum, CONFIG[configKey] - step)
+        refresh()
+    end)
+
+    plus.MouseButton1Click:Connect(function()
+        CONFIG[configKey] = math.min(maximum, CONFIG[configKey] + step)
+        refresh()
+    end)
+
+    return refresh
+end
+
+makeStepper(FarmConfigCard, "Scan radius", 39, "MAX_DISTANCE", 500, 15000, 500, " studs")
+makeStepper(FarmConfigCard, "Scan delay", 78, "SCAN_DELAY", 0.05, 2, 0.05, "s")
+makeStepper(FarmConfigCard, "Visit duration", 117, "TARGET_WAIT", 0.2, 10, 0.2, "s")
+makeStepper(FarmConfigCard, "Retry delay", 156, "RETRY_AFTER", 1, 60, 1, "s")
+makeStepper(FarmConfigCard, "Scan spacing", 195, "MIN_SCAN_DISTANCE", 100, 3000, 100, " studs")
+
+makeLabel(
+    ESPPage, "Stocking ESP",
+    UDim2.new(1, -20, 0, 28),
+    UDim2.fromOffset(4, 5),
+    19
+).Font = Enum.Font.GothamBold
+
+makeLabel(
+    ESPPage,
+    "Customize your stocking highlights.",
+    UDim2.new(1, -20, 0, 22),
+    UDim2.fromOffset(4, 32),
+    10, Theme.Muted
+)
+
+local ESPCard = makeCard(
+    ESPPage,
+    UDim2.fromOffset(0, 65),
+    80
+)
+
+makeLabel(
+    ESPCard, "Stocking highlights",
+    UDim2.new(1, -100, 0, 25),
+    UDim2.fromOffset(14, 10),
+    13
+)
+
+local ESPToggle = makeButton(
+    ESPCard, "OFF",
+    UDim2.fromOffset(53, 28),
+    UDim2.new(1, -67, 0, 15)
+)
+
+local ESPConfigCard = makeCard(
+    ESPPage,
+    UDim2.fromOffset(0, 155),
+    260
+)
+
+makeLabel(
+    ESPConfigCard, "ESP CONFIGURATION",
+    UDim2.new(1, -20, 0, 20),
+    UDim2.fromOffset(14, 9),
+    10, Theme.Muted
+).Font = Enum.Font.GothamBold
+
+local Highlights = setmetatable({}, {__mode = "k"})
+local DistanceLabels = setmetatable({}, {__mode = "k"})
+local StockingRegistry = setmetatable({}, {__mode = "k"})
+
+local RegistryReady = false
+local RegistryRepairing = false
+
+local addHighlight
+local removeHighlight
+local updateDistanceLabel
+
+local ESPColors = {
+    {Name = "Red", Fill = Color3.fromRGB(255, 50, 50), Outline = Color3.new(1, 1, 1)},
+    {Name = "Blue", Fill = Color3.fromRGB(50, 150, 255), Outline = Color3.new(1, 1, 1)},
+    {Name = "Green", Fill = Color3.fromRGB(50, 230, 120), Outline = Color3.new(1, 1, 1)},
+    {Name = "Purple", Fill = Color3.fromRGB(170, 90, 255), Outline = Color3.new(1, 1, 1)},
+    {Name = "Gold", Fill = Color3.fromRGB(255, 190, 50), Outline = Color3.new(1, 1, 1)},
+    {Name = "Pink", Fill = Color3.fromRGB(255, 80, 180), Outline = Color3.new(1, 1, 1)}
+}
+
+local CurrentESPColor = 1
+
+local function getStockingRoot(object)
+    if not object then
+        return nil
+    end
+
+    local current = object
+
+    while current and current ~= Workspace do
+        if current.Name == CONFIG.STOCKING_NAME then
+            return current
+        end
+
+        current = current.Parent
+    end
+
+    return nil
+end
+
+local function isStocking(object)
+    return getStockingRoot(object) ~= nil
+end
+
+local function getObjectPosition(object)
+    if not object or not object.Parent then
+        return nil
+    end
+
+    local success, position = pcall(function()
+        if object:IsA("BasePart") then
+            return object.Position
+        end
+
+        if object:IsA("Model") then
+            return object:GetPivot().Position
+        end
+
+        local part = object:FindFirstChildWhichIsA("BasePart", true)
+
+        if part then
+            return part.Position
+        end
+
+        if object:IsA("Attachment") then
+            return object.WorldPosition
+        end
+
+        return nil
+    end)
+
+    if success and typeof(position) == "Vector3" then
+        return position
+    end
+
+    return nil
+end
+
+local function getRoot()
+    local character = Player.Character or Player.CharacterAdded:Wait()
+    return character:WaitForChild("HumanoidRootPart")
+end
+
+local function removeDistanceLabel(object)
+    local label = DistanceLabels[object]
+
+    if label then
+        label:Destroy()
+        DistanceLabels[object] = nil
+    end
+end
+
+local function createDistanceLabel(object)
+    if not ESPEnabled or not CONFIG.ESP_SHOW_DISTANCE then
+        return
+    end
+
+    if DistanceLabels[object] or not object or not object.Parent then
+        return
+    end
+
+    local adornee = object
+
+    if not object:IsA("BasePart") and not object:IsA("Attachment") then
+        adornee = object:FindFirstChildWhichIsA("BasePart", true)
+    end
+
+    if not adornee then
+        return
+    end
+
+    local billboard = Instance.new("BillboardGui")
+    billboard.Name = "NOS_StockingDistance"
+    billboard.Size = UDim2.fromOffset(110, 25)
+    billboard.StudsOffset = Vector3.new(0, 2.5, 0)
+    billboard.AlwaysOnTop = true
+    billboard.MaxDistance = CONFIG.ESP_MAX_DISTANCE
+    billboard.Adornee = adornee
+    billboard.Parent = PlayerGui
+
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.fromScale(1, 1)
+    label.BackgroundColor3 = Color3.fromRGB(10, 15, 25)
+    label.BackgroundTransparency = 0.2
+    label.BorderSizePixel = 0
+    label.Text = "-- studs"
+    label.TextColor3 = Theme.Text
+    label.TextSize = 11
+    label.Font = Enum.Font.GothamBold
+    label.Parent = billboard
+
+    round(label, 6)
+    DistanceLabels[object] = billboard
+end
+
+addHighlight = function(object)
+    if not ESPEnabled or not isStocking(object) or not object.Parent then
+        return
+    end
+
+    if Highlights[object] then
+        return
+    end
+
+    local selectedColor = ESPColors[CurrentESPColor]
+
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "StockingESP"
+    highlight.Adornee = object
+    highlight.FillColor = selectedColor.Fill
+    highlight.OutlineColor = selectedColor.Outline
+    highlight.FillTransparency = CONFIG.ESP_FILL_TRANSPARENCY
+    highlight.OutlineTransparency = CONFIG.ESP_OUTLINE_TRANSPARENCY
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.Parent = object
+
+    Highlights[object] = highlight
+
+    if CONFIG.ESP_SHOW_DISTANCE then
+        createDistanceLabel(object)
+    end
+end
+
+removeHighlight = function(object)
+    local highlight = Highlights[object]
+
+    if highlight then
+        highlight:Destroy()
+        Highlights[object] = nil
+    end
+
+    removeDistanceLabel(object)
+end
+
+updateDistanceLabel = function(object, distance)
+    local label = DistanceLabels[object]
+
+    if not label or not label.Parent then
+        return
+    end
+
+    local textLabel = label:FindFirstChildWhichIsA("TextLabel")
+
+    if textLabel then
+        textLabel.Text = tostring(math.floor(distance + 0.5)) .. " studs"
+    end
+end
+
+local function refreshESPObjects()
+    if not ESPEnabled then
+        return
+    end
+
+    for stocking in pairs(StockingRegistry) do
+        if stocking and stocking.Parent then
+            addHighlight(stocking)
+        else
+            removeHighlight(stocking)
+            StockingRegistry[stocking] = nil
+        end
+    end
+end
+
+local function refreshESPColors()
+    local selectedColor = ESPColors[CurrentESPColor]
+
+    CONFIG.ESP_FILL_COLOR = selectedColor.Fill
+    CONFIG.ESP_OUTLINE_COLOR = selectedColor.Outline
+
+    for _, highlight in pairs(Highlights) do
+        if highlight and highlight.Parent then
+            highlight.FillColor = selectedColor.Fill
+            highlight.OutlineColor = selectedColor.Outline
+        end
+    end
+end
+
+local ESPColorButton = makeButton(
+    ESPConfigCard, "Color: Red",
+    UDim2.new(1, -28, 0, 31),
+    UDim2.fromOffset(14, 39)
+)
+
+ESPColorButton.MouseButton1Click:Connect(function()
+    CurrentESPColor += 1
+
+    if CurrentESPColor > #ESPColors then
+        CurrentESPColor = 1
+    end
+
+    ESPColorButton.Text = "Color: " .. ESPColors[CurrentESPColor].Name
+    refreshESPColors()
+end)
+
+local DistanceToggle = makeButton(
+    ESPConfigCard, "Distance labels: ON",
+    UDim2.new(1, -28, 0, 31),
+    UDim2.fromOffset(14, 80)
+)
+
+DistanceToggle.MouseButton1Click:Connect(function()
+    CONFIG.ESP_SHOW_DISTANCE = not CONFIG.ESP_SHOW_DISTANCE
+
+    DistanceToggle.Text = CONFIG.ESP_SHOW_DISTANCE
+        and "Distance labels: ON"
+        or "Distance labels: OFF"
+
+    if ESPEnabled then
+        for object in pairs(StockingRegistry) do
+            if CONFIG.ESP_SHOW_DISTANCE then
+                createDistanceLabel(object)
+            else
+                removeDistanceLabel(object)
+            end
+        end
+    end
+end)
+
+local function makeESPTransparencyControl(labelText, y, configKey)
+    makeLabel(
+        ESPConfigCard, labelText,
+        UDim2.new(0.5, -10, 0, 25),
+        UDim2.fromOffset(14, y),
+        11
+    )
+
+    local valueLabel = makeLabel(
+        ESPConfigCard,
+        tostring(math.floor(CONFIG[configKey] * 100)) .. "%",
+        UDim2.fromOffset(48, 25),
+        UDim2.new(1, -125, 0, y),
+        11
+    )
+
+    valueLabel.TextXAlignment = Enum.TextXAlignment.Center
+
+    local minus = makeButton(
+        ESPConfigCard, "−",
+        UDim2.fromOffset(28, 26),
+        UDim2.new(1, -75, 0, y)
+    )
+
+    local plus = makeButton(
+        ESPConfigCard, "+",
+        UDim2.fromOffset(28, 26),
+        UDim2.new(1, -39, 0, y)
+    )
+
+    local function refresh()
+        valueLabel.Text = tostring(math.floor(CONFIG[configKey] * 100)) .. "%"
+
+        for _, highlight in pairs(Highlights) do
+            if highlight and highlight.Parent then
+                highlight[configKey == "ESP_FILL_TRANSPARENCY"
+                    and "FillTransparency"
+                    or "OutlineTransparency"] = CONFIG[configKey]
+            end
+        end
+    end
+
+    minus.MouseButton1Click:Connect(function()
+        CONFIG[configKey] = math.clamp(CONFIG[configKey] - 0.05, 0, 1)
+        refresh()
+    end)
+
+    plus.MouseButton1Click:Connect(function()
+        CONFIG[configKey] = math.clamp(CONFIG[configKey] + 0.05, 0, 1)
+        refresh()
+    end)
+end
+
+makeESPTransparencyControl("Fill transparency", 125, "ESP_FILL_TRANSPARENCY")
+makeESPTransparencyControl("Outline transparency", 166, "ESP_OUTLINE_TRANSPARENCY")
+
+local ESPDistanceRefresh = makeButton(
+    ESPConfigCard, "ESP range: 5000 studs",
+    UDim2.new(1, -28, 0, 31),
+    UDim2.fromOffset(14, 207)
+)
+
+ESPDistanceRefresh.MouseButton1Click:Connect(function()
+    local options = {1000, 2500, 5000, 7500, 10000, 15000}
+    local current = table.find(options, CONFIG.ESP_MAX_DISTANCE) or 3
+
+    current += 1
+
+    if current > #options then
+        current = 1
+    end
+
+    CONFIG.ESP_MAX_DISTANCE = options[current]
+
+    ESPDistanceRefresh.Text = "ESP range: "
+        .. tostring(CONFIG.ESP_MAX_DISTANCE)
+        .. " studs"
+
+    for _, label in pairs(DistanceLabels) do
+        if label and label.Parent then
+            label.MaxDistance = CONFIG.ESP_MAX_DISTANCE
+        end
+    end
+end)
+
+local function setESP(enabled)
+    ESPEnabled = enabled
+    ESPToggle.Text = enabled and "ON" or "OFF"
+
+    tween(ESPToggle, {
+        BackgroundColor3 = enabled and Theme.Success or Theme.Secondary
+    }, 0.18)
+
+    if enabled then
+        refreshESPObjects()
+    else
+        for object in pairs(Highlights) do
+            removeHighlight(object)
+        end
+    end
+end
+
+ESPToggle.MouseButton1Click:Connect(function()
+    setESP(not ESPEnabled)
+end)
+
+makeLabel(
+    StatsPage, "Statistics",
+    UDim2.new(1, -20, 0, 28),
+    UDim2.fromOffset(4, 5),
+    19
+).Font = Enum.Font.GothamBold
+
+makeLabel(
+    StatsPage,
+    "Your profile and live performance information.",
+    UDim2.new(1, -20, 0, 22),
+    UDim2.fromOffset(4, 32),
+    10, Theme.Muted
+)
+
+local StatsCard = makeCard(
+    StatsPage,
+    UDim2.fromOffset(0, 65),
+    180
+)
+
+local Avatar = create("ImageLabel", {
+    Size = UDim2.fromOffset(65, 65),
+    Position = UDim2.fromOffset(15, 15),
+    BackgroundColor3 = Theme.Secondary,
+    BorderSizePixel = 0,
+    Image = ""
+}, StatsCard)
+
+round(Avatar, 16)
+local AvatarStroke = outline(Avatar, Theme.Accent)
+
+local DisplayNameLabel = makeLabel(
+    StatsCard, Player.DisplayName,
+    UDim2.new(1, -110, 0, 25),
+    UDim2.fromOffset(92, 18),
+    15
+)
+
+DisplayNameLabel.Font = Enum.Font.GothamBold
+
+makeLabel(
+    StatsCard, "@" .. Player.Name,
+    UDim2.new(1, -110, 0, 20),
+    UDim2.fromOffset(92, 43),
+    10, Theme.Muted
+)
+
+local ProfileStatus = makeLabel(
+    StatsCard, "NOS-Hub player",
+    UDim2.new(1, -110, 0, 18),
+    UDim2.fromOffset(92, 65),
+    9, Theme.Success
+)
+
+local FPSLabel = makeLabel(
+    StatsCard, "FPS: --",
+    UDim2.new(0.5, -20, 0, 30),
+    UDim2.fromOffset(15, 105),
+    14
+)
+
+local PingLabel = makeLabel(
+    StatsCard, "Ping: --",
+    UDim2.new(0.5, -20, 0, 30),
+    UDim2.new(0.5, 0, 0, 105),
+    14
+)
+
+local PerformanceStatus = makeLabel(
+    StatsCard, "Performance mode: OFF",
+    UDim2.new(1, -30, 0, 20),
+    UDim2.fromOffset(15, 145),
+    10, Theme.Muted
+)
+
+local VisitStatsCard = makeCard(
+    StatsPage,
+    UDim2.fromOffset(0, 257),
+    85
+)
+
+makeLabel(
+    VisitStatsCard, "FARM SESSION",
+    UDim2.new(1, -20, 0, 18),
+    UDim2.fromOffset(14, 8),
+    9, Theme.Muted
+)
+
+local SessionVisitsLabel = makeLabel(
+    VisitStatsCard, "Total visits: 0",
+    UDim2.new(1, -20, 0, 22),
+    UDim2.fromOffset(14, 32),
+    13
+)
+
+local SessionDetectedLabel = makeLabel(
+    VisitStatsCard, "Detected stockings: 0",
+    UDim2.new(1, -20, 0, 20),
+    UDim2.fromOffset(14, 55),
+    11, Theme.Muted
+)
+
+task.spawn(function()
+    local success, image = pcall(function()
+        return Players:GetUserThumbnailAsync(
+            Player.UserId,
+            Enum.ThumbnailType.HeadShot,
+            Enum.ThumbnailSize.Size150x150
+        )
+    end)
+
+    if success and Avatar.Parent then
+        Avatar.Image = image
+    end
+end)
+
+makeLabel(
+    SettingsPage, "Settings",
+    UDim2.new(1, -20, 0, 28),
+    UDim2.fromOffset(4, 5),
+    19
+).Font = Enum.Font.GothamBold
+
+makeLabel(
+    SettingsPage,
+    "Customize your NOS-Hub experience.",
+    UDim2.new(1, -20, 0, 22),
+    UDim2.fromOffset(4, 32),
+    10, Theme.Muted
+)
+
+local PerformanceCard = makeCard(
+    SettingsPage,
+    UDim2.fromOffset(0, 65),
+    83
+)
+
+makeLabel(
+    PerformanceCard, "Performance mode",
+    UDim2.new(1, -100, 0, 25),
+    UDim2.fromOffset(14, 9),
+    13
+).Font = Enum.Font.GothamBold
+
+makeLabel(
+    PerformanceCard, "Reduce visual effects and shadows.",
+    UDim2.new(1, -100, 0, 19),
+    UDim2.fromOffset(14, 36),
+    10, Theme.Muted
+)
+
+local PerformanceToggle = makeButton(
+    PerformanceCard, "OFF",
+    UDim2.fromOffset(55, 30),
+    UDim2.new(1, -69, 0, 25)
+)
+
+local PerformanceSaved = setmetatable({}, {__mode = "k"})
+local PerformanceGeneration = 0
+
+local function saveAndSet(object, property, value)
+    if not object or not object.Parent then
+        return
+    end
+
+    local saved = PerformanceSaved[object]
+
+    if not saved then
+        saved = {}
+        PerformanceSaved[object] = saved
+    end
+
+    if saved[property] == nil then
+        local success, original = pcall(function()
+            return object[property]
+        end)
+
+        if not success then
+            return
+        end
+
+        saved[property] = original
+    end
+
+    pcall(function()
+        object[property] = value
+    end)
+end
+
+local function applyPerformanceToObject(object)
+    if not PerformanceMode or not object then
+        return
+    end
+
+    if object:IsA("BasePart") then
+        saveAndSet(object, "CastShadow", false)
+
+    elseif object:IsA("ParticleEmitter")
+        or object:IsA("Trail")
+        or object:IsA("Beam")
+        or object:IsA("Fire")
+        or object:IsA("Smoke")
+        or object:IsA("Sparkles")
+        or object:IsA("PostEffect") then
+
+        saveAndSet(object, "Enabled", false)
+
+    elseif object:IsA("PointLight")
+        or object:IsA("SpotLight")
+        or object:IsA("SurfaceLight") then
+
+        saveAndSet(object, "Shadows", false)
+    end
+end
+
+local OriginalLighting
+
+local function saveOriginalLighting()
+    OriginalLighting = {
+        GlobalShadows = Lighting.GlobalShadows,
+        EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale,
+        EnvironmentSpecularScale = Lighting.EnvironmentSpecularScale,
+        TerrainDecoration = Workspace.Terrain.Decoration
+    }
+end
+
+local function restorePerformance()
+    for object, properties in pairs(PerformanceSaved) do
+        if object and object.Parent then
+            for property, originalValue in pairs(properties) do
+                pcall(function()
+                    object[property] = originalValue
+                end)
+            end
+        end
+    end
+
+    table.clear(PerformanceSaved)
+
+    if OriginalLighting then
+        pcall(function()
+            Lighting.GlobalShadows = OriginalLighting.GlobalShadows
+            Lighting.EnvironmentDiffuseScale = OriginalLighting.EnvironmentDiffuseScale
+            Lighting.EnvironmentSpecularScale = OriginalLighting.EnvironmentSpecularScale
+            Workspace.Terrain.Decoration = OriginalLighting.TerrainDecoration
+        end)
+    end
+end
+
+local function applyPerformanceLighting()
+    pcall(function()
+        Lighting.GlobalShadows = false
+        Lighting.EnvironmentDiffuseScale = 0
+        Lighting.EnvironmentSpecularScale = 0
+        Workspace.Terrain.Decoration = false
+    end)
+end
+
+local function setPerformanceMode(enabled)
+    PerformanceMode = enabled
+    PerformanceGeneration += 1
+
+    local generation = PerformanceGeneration
+
+    PerformanceToggle.Text = enabled and "ON" or "OFF"
+
+    tween(PerformanceToggle, {
+        BackgroundColor3 = enabled and Theme.Success or Theme.Secondary
+    }, 0.18)
+
+    PerformanceStatus.Text = "Performance mode: "
+        .. (enabled and "ON" or "OFF")
+
+    PerformanceStatus.TextColor3 = enabled and Theme.Success or Theme.Muted
+
+    if not enabled then
+        restorePerformance()
+        return
+    end
+
+    saveOriginalLighting()
+    applyPerformanceLighting()
+
+    task.spawn(function()
+        local descendants = Workspace:GetDescendants()
+
+        for index, object in ipairs(descendants) do
+            if generation ~= PerformanceGeneration or not PerformanceMode then
+                return
+            end
+
+            applyPerformanceToObject(object)
+
+            if index % CONFIG.PERFORMANCE_BATCH_SIZE == 0 then
+                task.wait()
+            end
+        end
+    end)
+end
+
+PerformanceToggle.MouseButton1Click:Connect(function()
+    setPerformanceMode(not PerformanceMode)
+end)
+
+local ThemeButtons = {}
+local themeNames = {"Ruby", "Rose", "Snowy", "Crystal", "Midnight", "Emerald"}
+
+makeLabel(
+    SettingsPage, "Themes",
+    UDim2.new(1, -20, 0, 25),
+    UDim2.fromOffset(4, 160),
+    15
+).Font = Enum.Font.GothamBold
+
+makeLabel(
+    SettingsPage, "Choose your favourite appearance.",
+    UDim2.new(1, -20, 0, 19),
+    UDim2.fromOffset(4, 185),
+    10, Theme.Muted
+)
+
+for index, name in ipairs(themeNames) do
+    local column = (index - 1) % 2
+    local row = math.floor((index - 1) / 2)
+
+    local button = makeButton(
+        SettingsPage,
+        "  " .. name,
+        UDim2.new(0.5, -8, 0, 48),
+        UDim2.new(
+            column * 0.5,
+            column == 0 and 0 or 8,
+            0,
+            212 + row * 57
+        ),
+        Themes[name].Secondary
+    )
+
+    button.TextColor3 = Themes[name].Text
+    button.TextXAlignment = Enum.TextXAlignment.Left
+    ThemeButtons[name] = button
+end
+
+local function applyTheme(name)
+    local selected = Themes[name]
+
+    if not selected then
+        return
+    end
+
+    CurrentThemeName = name
+    Theme = selected
+
+    tween(Main, {BackgroundColor3 = Theme.Main}, 0.2)
+    tween(TopBar, {BackgroundColor3 = Theme.Panel}, 0.2)
+    tween(Navigation, {BackgroundColor3 = Theme.Panel}, 0.2)
+    tween(MainStroke, {Color = Theme.Secondary}, 0.2)
+
+    Logo.TextColor3 = Theme.Accent
+    HubTitle.TextColor3 = Theme.Text
+
+    for _, entry in ipairs(ThemedLabels) do
+        if entry.Object and entry.Object.Parent then
+            entry.Object.TextColor3 = entry.Muted and Theme.Muted or Theme.Text
+        end
+    end
+
+    ProfileStatus.TextColor3 = Theme.Success
+    PerformanceStatus.TextColor3 = PerformanceMode and Theme.Success or Theme.Muted
+
+    for _, entry in ipairs(ThemedCards) do
+        if entry.Object and entry.Object.Parent then
+            entry.Object.BackgroundColor3 = Theme.Panel
+        end
+
+        if entry.Border and entry.Border.Parent then
+            entry.Border.Color = Theme.Secondary
+        end
+    end
+
+    for _, page in ipairs(Pages) do
+        page.ScrollBarImageColor3 = Theme.Accent
+    end
+
+    for _, button in ipairs(ThemedButtons) do
+        if button.Parent then
+            button.BackgroundColor3 = Theme.Secondary
+            button.TextColor3 = Theme.Text
+        end
+    end
+
+    FarmButton.BackgroundColor3 = _G.NOSStockingRunning
+        and Color3.fromRGB(190, 65, 80)
+        or Theme.Accent
+
+    ESPToggle.BackgroundColor3 = ESPEnabled and Theme.Success or Theme.Secondary
+    PerformanceToggle.BackgroundColor3 = PerformanceMode and Theme.Success or Theme.Secondary
+    AutoHopToggle.BackgroundColor3 = AutoHopEnabled and Theme.Success or Theme.Secondary
+
+    AvatarStroke.Color = Theme.Accent
+
+    for themeName, button in pairs(ThemeButtons) do
+        button.BackgroundColor3 = themeName == name
+            and Theme.Accent
+            or Themes[themeName].Secondary
+
+        button.TextColor3 = Themes[themeName].Text
+    end
+end
+
+for name, button in pairs(ThemeButtons) do
+    button.MouseButton1Click:Connect(function()
+        applyTheme(name)
+    end)
+end
+
+local function registerStocking(object)
+    if not object or not object.Parent then
+        return false
+    end
+
+    local stocking = getStockingRoot(object)
+
+    if not stocking or not stocking.Parent then
+        return false
+    end
+
+    if StockingRegistry[stocking] then
+        return false
+    end
+
+    StockingRegistry[stocking] = true
+    LastStockingFound = os.clock()
+
+    if ESPEnabled then
+        task.defer(function()
+            if ESPEnabled and stocking.Parent then
+                addHighlight(stocking)
+            end
+        end)
+    end
+
+    return true
+end
+
+local function updateFarmStatus(text, active)
+    StatusLabel.Text = text
+
+    tween(StatusDot, {
+        BackgroundColor3 = active and Theme.Success or Theme.Muted
+    }, 0.2)
+end
+
+local function isRunning(runId)
+    return _G.NOSStockingRunning
+        and _G.NOSStockingRunId == runId
+end
+
+local function teleportTo(position, runId)
+    if not isRunning(runId) then
+        return false
+    end
+
+    local root = getRoot()
+
+    if not root or not root.Parent then
+        return false
+    end
+
+    root.CFrame = CFrame.new(
+        position.X,
+        position.Y + CONFIG.MOVE_HEIGHT,
+        position.Z
+    )
+
+    return true
+end
+
+local lastAttempt = setmetatable({}, {__mode = "k"})
+local lastPositions = {}
+
+local function findNearestStocking(runId)
+    if not isRunning(runId) or not RegistryReady then
+        return nil, 0
+    end
+
+    local root = getRoot()
+
+    if not root or not root.Parent then
+        return nil, 0
+    end
+
+    local rootPosition = root.Position
+    local nearest = nil
+    local nearestDistance = math.huge
+    local detectedCount = 0
+
+    for stocking in pairs(StockingRegistry) do
+        if not isRunning(runId) then
+            break
+        end
+
+        if stocking and stocking.Parent then
+            local position = getObjectPosition(stocking)
+
+            if position then
+                detectedCount += 1
+
+                local distance = (rootPosition - position).Magnitude
+                local previousAttempt = lastAttempt[stocking]
+
+                local canRetry = not previousAttempt
+                    or os.clock() - previousAttempt >= CONFIG.RETRY_AFTER
+
+                if canRetry and distance < nearestDistance then
+                    nearest = stocking
+                    nearestDistance = distance
+                end
+            end
+        else
+            StockingRegistry[stocking] = nil
+            removeHighlight(stocking)
+            lastAttempt[stocking] = nil
+        end
+    end
+
+    return nearest, detectedCount
+end
+
+local function getRandomPosition()
+    for _ = 1, 100 do
+        local angle = random:NextNumber(0, math.pi * 2)
+        local distance = math.sqrt(random:NextNumber()) * CONFIG.MAX_DISTANCE
+
+        local position = Vector3.new(
+            CONFIG.MAP_CENTER.X + math.cos(angle) * distance,
+            CONFIG.MAP_CENTER.Y,
+            CONFIG.MAP_CENTER.Z + math.sin(angle) * distance
+        )
+
+        local valid = true
+
+        for _, previous in ipairs(lastPositions) do
+            local difference = Vector3.new(
+                position.X - previous.X,
+                0,
+                position.Z - previous.Z
+            ).Magnitude
+
+            if difference < CONFIG.MIN_SCAN_DISTANCE then
+                valid = false
+                break
+            end
+        end
+
+        if valid then
+            table.insert(lastPositions, position)
+
+            if #lastPositions > 8 then
+                table.remove(lastPositions, 1)
+            end
+
+            return position
+        end
+    end
+
+    local angle = random:NextNumber(0, math.pi * 2)
+    local distance = random:NextNumber(0, CONFIG.MAX_DISTANCE)
+
+    return Vector3.new(
+        CONFIG.MAP_CENTER.X + math.cos(angle) * distance,
+        CONFIG.MAP_CENTER.Y,
+        CONFIG.MAP_CENTER.Z + math.sin(angle) * distance
+    )
+end
+
+local function visitStocking(stocking, runId)
+    if not isRunning(runId) or not stocking or not stocking.Parent then
+        return false
+    end
+
+    local position = getObjectPosition(stocking)
+
+    if not position then
+        return false
+    end
+
+    local root = getRoot()
+
+    if not root or not root.Parent then
+        return false
+    end
+
+    local savedCFrame = root.CFrame
+
+    CurrentTargetName = stocking.Name
+    TargetLabel.Text = CurrentTargetName
+
+    updateFarmStatus("Stocking found!", true)
+
+    local success, movementResult = pcall(function()
+        return teleportTo(position, runId)
+    end)
+
+    if not success or movementResult ~= true then
+        if not success then
+            warn("[NOS-Hub] Movement error:", movementResult)
+        end
+
+        updateFarmStatus("Movement error", false)
+        return false
+    end
+
+    local waitStart = os.clock()
+
+    while os.clock() - waitStart < CONFIG.TARGET_WAIT do
+        if not isRunning(runId) then
+            return false
+        end
+
+        if not stocking.Parent then
+            break
+        end
+
+        task.wait(0.1)
+    end
+
+    if isRunning(runId) then
+        local currentRoot = Player.Character
+            and Player.Character:FindFirstChild("HumanoidRootPart")
+
+        if currentRoot then
+            currentRoot.CFrame = savedCFrame
+        end
+    end
+
+    return true
+end
+
+local function performServerHop()
+    if HopInProgress or not AutoHopEnabled or not _G.NOSStockingRunning then
+        return
+    end
+
+    HopInProgress = true
+    HopGeneration += 1
+
+    local thisHop = HopGeneration
+
+    SharedEnv.NOSAutoStartFarm = true
+    SharedEnv.NOSAutoHopEnabled = AutoHopEnabled
+
+    updateFarmStatus("Server hopping...", true)
+    TimerLabel.Text = "Joining another server..."
+
+    task.spawn(function()
+        local success, result = pcall(function()
+            if not loadstring or not game.HttpGet then
+                error("Executor loadstring/HttpGet is unavailable.")
+            end
+
+            local source = game:HttpGet(SERVER_HOP_URL)
+
+            if type(source) ~= "string" or source == "" then
+                error("Could not download server-hop module.")
+            end
+
+            local loader = loadstring(source)
+
+            if not loader then
+                error("Could not compile server-hop module.")
+            end
+
+            local module = loader()
+
+            if not module or type(module.Teleport) ~= "function" then
+                error("Server-hop module did not load correctly.")
+            end
+
+            task.delay(30, function()
+                if HopGeneration == thisHop and HopInProgress then
+                    HopInProgress = false
+
+                    if _G.NOSStockingRunning then
+                        SharedEnv.NOSAutoStartFarm = false
+                        updateFarmStatus("Hop timed out - retrying farm", false)
+                        TimerLabel.Text = "Server hop timed out"
+                    end
+                end
+            end)
+
+            module:Teleport(game.PlaceId)
+            return true
+        end)
+
+        if not success then
+            warn("[NOS-Hub] Server hop failed:", result)
+
+            if HopGeneration == thisHop then
+                HopInProgress = false
+                SharedEnv.NOSAutoStartFarm = false
+
+                if _G.NOSStockingRunning then
+                    updateFarmStatus("Server hop failed", false)
+                    TimerLabel.Text = "Hop failed - farm continues"
+                end
+            end
+        end
+    end)
+end
+
+local function startFarm()
+    if _G.NOSStockingRunning then
+        return
+    end
+
+    _G.NOSStockingRunId += 1
+    local runId = _G.NOSStockingRunId
+
+    _G.NOSStockingRunning = true
+
+    TotalVisits = 0
+    ScanStartedAt = os.clock()
+    LastStockingFound = os.clock()
+
+    HopInProgress = false
+    HopGeneration += 1
+
+    FarmButton.Text = "STOP FARMING"
+
+    tween(FarmButton, {
+        BackgroundColor3 = Color3.fromRGB(190, 65, 80)
+    }, 0.2)
+
+    updateFarmStatus("Preparing scanner...", true)
+
+    task.spawn(function()
+        while not RegistryReady and isRunning(runId) do
+            updateFarmStatus("Building stocking list...", true)
+            task.wait(0.2)
+        end
+
+        while isRunning(runId) do
+            local success, stocking, detectedCount =
+                pcall(findNearestStocking, runId)
+
+            if not success then
+                warn("[NOS-Hub] Detection error:", stocking)
+                updateFarmStatus("Detection error", false)
+                task.wait(1)
+                continue
+            end
+
+            DetectedValue.Text = tostring(detectedCount)
+            VisitsValue.Text = tostring(TotalVisits)
+
+            SessionVisitsLabel.Text = "Total visits: " .. tostring(TotalVisits)
+            SessionDetectedLabel.Text = "Detected stockings: " .. tostring(detectedCount)
+
+            if stocking and stocking.Parent then
+                lastAttempt[stocking] = os.clock()
+
+                updateFarmStatus("Visiting stocking...", true)
+
+                if visitStocking(stocking, runId) then
+                    TotalVisits += 1
+                    VisitsValue.Text = tostring(TotalVisits)
+                    SessionVisitsLabel.Text = "Total visits: " .. tostring(TotalVisits)
+                end
+            else
+                CurrentTargetName = "Searching..."
+                TargetLabel.Text = CurrentTargetName
+
+                updateFarmStatus("Scanning for stockings...", true)
+
+                local destination = getRandomPosition()
+
+                pcall(function()
+                    teleportTo(destination, runId)
+                end)
+
+                task.wait(CONFIG.SCAN_DELAY)
+            end
+
+            for oldStocking in pairs(lastAttempt) do
+                if not oldStocking or not oldStocking.Parent then
+                    lastAttempt[oldStocking] = nil
+                end
+            end
+        end
+
+        if _G.NOSStockingRunId == runId then
+            _G.NOSStockingRunning = false
+            FarmButton.Text = "START FARMING"
+
+            tween(FarmButton, {
+                BackgroundColor3 = Theme.Accent
+            }, 0.2)
+
+            updateFarmStatus("Farm is stopped", false)
+        end
+    end)
+end
+
+local function stopFarm()
+    _G.NOSStockingRunning = false
+    _G.NOSStockingRunId += 1
+
+    SharedEnv.NOSAutoStartFarm = false
+    HopGeneration += 1
+    HopInProgress = false
+
+    FarmButton.Text = "START FARMING"
+
+    tween(FarmButton, {
+        BackgroundColor3 = Theme.Accent
+    }, 0.2)
+
+    updateFarmStatus("Farm is stopped", false)
+
+    CurrentTargetName = "None"
+    TargetLabel.Text = "None"
+end
+
+FarmButton.MouseButton1Click:Connect(function()
+    if _G.NOSStockingRunning then
+        stopFarm()
+    else
+        startFarm()
+    end
+end)
+
+local function repairStockingRegistry()
+    if RegistryRepairing then
+        return
+    end
+
+    RegistryRepairing = true
+
+    task.spawn(function()
+        local success, descendants = pcall(function()
+            return Workspace:GetDescendants()
+        end)
+
+        if success and descendants then
+            for index, object in ipairs(descendants) do
+                if not ScreenGui.Parent then
+                    break
+                end
+
+                registerStocking(object)
+
+                if index % CONFIG.REGISTRY_BATCH_SIZE == 0 then
+                    task.wait()
+                end
+            end
+        end
+
+        RegistryRepairing = false
+    end)
+end
+
+task.spawn(function()
+    repairStockingRegistry()
+
+    while ScreenGui.Parent do
+        task.wait(CONFIG.REGISTRY_REPAIR_INTERVAL)
+
+        if RegistryReady then
+            repairStockingRegistry()
+        end
+    end
+end)
+
+task.spawn(function()
+    while not RegistryReady and ScreenGui.Parent do
+        if not RegistryRepairing then
+            repairStockingRegistry()
+        end
+
+        task.wait(0.5)
+
+        if not RegistryRepairing then
+            RegistryReady = true
+            print("[NOS-Hub] Stocking registry ready.")
+
+            if ESPEnabled then
+                refreshESPObjects()
+            end
+
+            if SharedEnv.NOSAutoStartFarm == true then
+                SharedEnv.NOSAutoStartFarm = false
+
+                task.wait(1)
+
+                if ScreenGui.Parent then
+                    startFarm()
+                end
+            end
+        end
+    end
+end)
+
+Workspace.DescendantAdded:Connect(function(object)
+    task.defer(function()
+        if not object or not object.Parent then
+            return
+        end
+
+        registerStocking(object)
+
+        if PerformanceMode then
+            applyPerformanceToObject(object)
+        end
+    end)
+end)
+
+Workspace.DescendantRemoving:Connect(function(object)
+    if StockingRegistry[object] then
+        StockingRegistry[object] = nil
+        removeHighlight(object)
+        lastAttempt[object] = nil
+    end
+end)
+
+Lighting.DescendantAdded:Connect(function(object)
+    if PerformanceMode then
+        task.defer(function()
+            applyPerformanceToObject(object)
+        end)
+    end
+end)
+
+task.spawn(function()
+    while ScreenGui.Parent do
+        if ESPEnabled then
+            local root = Player.Character
+                and Player.Character:FindFirstChild("HumanoidRootPart")
+
+            if root then
+                for stocking in pairs(StockingRegistry) do
+                    if stocking and stocking.Parent then
+                        local position = getObjectPosition(stocking)
+
+                        if position then
+                            local distance = (root.Position - position).Magnitude
+
+                            if distance <= CONFIG.ESP_MAX_DISTANCE then
+                                addHighlight(stocking)
+
+                                if CONFIG.ESP_SHOW_DISTANCE then
+                                    if not DistanceLabels[stocking] then
+                                        createDistanceLabel(stocking)
+                                    end
+
+                                    updateDistanceLabel(stocking, distance)
+                                end
+                            else
+                                removeHighlight(stocking)
+                            end
+                        end
+                    else
+                        removeHighlight(stocking)
+                        StockingRegistry[stocking] = nil
+                    end
+                end
+            end
+        end
+
+        task.wait(CONFIG.ESP_UPDATE_RATE)
+    end
+end)
+
+task.spawn(function()
+    while ScreenGui.Parent do
+        if _G.NOSStockingRunning then
+            local elapsed = math.floor(os.clock() - LastStockingFound)
+            local remaining = math.max(0, HOP_DELAY - elapsed)
+
+            if AutoHopEnabled then
+                TimerLabel.Text = "Next server hop in: " .. tostring(remaining) .. "s"
+            else
+                TimerLabel.Text = "Last new stocking detected: " .. tostring(elapsed) .. "s ago"
+            end
+
+            if elapsed >= HOP_DELAY then
+                if AutoHopEnabled then
+                    performServerHop()
+                else
+                    TimerLabel.Text = "No new stocking detected for " .. tostring(elapsed) .. "s"
+                end
+            end
+
+            if elapsed >= HOP_DELAY then
+                TimerLabel.TextColor3 = Color3.fromRGB(255, 170, 80)
+            else
+                TimerLabel.TextColor3 = Theme.Text
+            end
+        else
+            TimerLabel.Text = "Start farming to activate timer"
+            TimerLabel.TextColor3 = Theme.Muted
+        end
+
+        task.wait(1)
+    end
+end)
+
+local fullSize = UDim2.fromOffset(590, 390)
+
+MinimizeButton.MouseButton1Click:Connect(function()
+    minimized = not minimized
+
+    if minimized then
+        Navigation.Visible = false
+        Content.Visible = false
+
+        tween(Main, {
+            Size = UDim2.fromOffset(590, 60)
+        }, 0.25)
+
+        MinimizeButton.Text = "+"
+    else
+        tween(Main, {
+            Size = fullSize
+        }, 0.25)
+
+        task.delay(0.15, function()
+            if not minimized and Main.Parent then
+                Navigation.Visible = true
+                Content.Visible = true
+            end
+        end)
+
+        MinimizeButton.Text = "−"
+    end
+end)
+
+CloseButton.MouseButton1Click:Connect(function()
+    if ScreenGui:FindFirstChild("CloseOverlay") then
+        return
+    end
+
+    local Overlay = create("Frame", {
+        Name = "CloseOverlay",
+        Size = UDim2.fromScale(1, 1),
+        BackgroundColor3 = Color3.new(0, 0, 0),
+        BackgroundTransparency = 0.4,
+        BorderSizePixel = 0,
+        ZIndex = 30
+    }, ScreenGui)
+
+    local Confirm = create("Frame", {
+        Size = UDim2.fromOffset(260, 140),
+        Position = UDim2.new(0.5, -130, 0.5, -70),
+        BackgroundColor3 = Theme.Panel,
+        BorderSizePixel = 0,
+        ZIndex = 31
+    }, Overlay)
+
+    round(Confirm, 12)
+    outline(Confirm, Theme.Secondary)
+
+    local message = makeLabel(
+        Confirm, "Close NOS-Hub?",
+        UDim2.new(1, -20, 0, 35),
+        UDim2.fromOffset(10, 15),
+        16
+    )
+
+    message.TextXAlignment = Enum.TextXAlignment.Center
+    message.Font = Enum.Font.GothamBold
+    message.ZIndex = 32
+
+    local yes = makeButton(
+        Confirm, "Close",
+        UDim2.fromOffset(105, 34),
+        UDim2.fromOffset(17, 85),
+        Color3.fromRGB(180, 60, 75)
+    )
+
+    yes.ZIndex = 32
+
+    local no = makeButton(
+        Confirm, "Cancel",
+        UDim2.fromOffset(105, 34),
+        UDim2.fromOffset(138, 85)
+    )
+
+    no.ZIndex = 32
+
+    yes.MouseButton1Click:Connect(function()
+        stopFarm()
+        setESP(false)
+
+        if PerformanceMode then
+            setPerformanceMode(false)
+        end
+
+        ScreenGui:Destroy()
+    end)
+
+    no.MouseButton1Click:Connect(function()
+        Overlay:Destroy()
+    end)
+end)
+
+local dragging = false
+local dragStart
+local startPosition
+
+TopBar.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+
+        dragging = true
+        dragStart = input.Position
+        startPosition = Main.Position
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if dragging and (
+        input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch
+    ) then
+
+        local delta = input.Position - dragStart
+
+        Main.Position = UDim2.new(
+            startPosition.X.Scale,
+            startPosition.X.Offset + delta.X,
+            startPosition.Y.Scale,
+            startPosition.Y.Offset + delta.Y
+        )
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+
+        dragging = false
+    end
+end)
+
+local function getRobloxPing()
+    local success, ping = pcall(function()
+        return Stats.Network.ServerStatsItem["Data Ping"]:GetValue()
+    end)
+
+    if success and typeof(ping) == "number" then
+        return math.floor(ping + 0.5)
+    end
+
+    local fallbackSuccess, formatted = pcall(function()
+        return Stats.Network.ServerStatsItem["Data Ping"]:GetValueString()
+    end)
+
+    if fallbackSuccess and formatted then
+        local number = tonumber(string.match(tostring(formatted), "[%d%.]+"))
+
+        if number then
+            return math.floor(number + 0.5)
+        end
+    end
+
+    return nil
+end
+
+local frames = 0
+local elapsed = 0
+
+local statsConnection
+
+statsConnection = RunService.RenderStepped:Connect(function(deltaTime)
+    if not ScreenGui.Parent then
+        statsConnection:Disconnect()
+        return
+    end
+
+    frames += 1
+    elapsed += deltaTime
+
+    if elapsed >= 1 then
+        FPSLabel.Text = "FPS: " .. tostring(frames)
+
+        local ping = getRobloxPing()
+
+        if ping then
+            PingLabel.Text = "Ping: " .. ping .. " ms"
+        else
+            PingLabel.Text = "Ping: --"
+        end
+
+        frames = 0
+        elapsed = 0
+    end
+end)
+
+applyTheme(CurrentThemeName)
+showPage(FarmPage)
