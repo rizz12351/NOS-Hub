@@ -1544,7 +1544,8 @@ local CONFIG_FILE = USER_CONFIG_FOLDER .. "/configs.json"
 
 local ConfigStore = {
     version = 1,
-    configs = {}
+    configs = {},
+    lastConfig = nil
 }
 
 local function ensureConfigFolders()
@@ -1602,6 +1603,11 @@ local function loadConfigStore()
                 if decodeSuccess and type(decoded) == "table" then
                     if type(decoded.configs) == "table" then
                         ConfigStore = decoded
+
+                        if type(ConfigStore.lastConfig) ~= "string" then
+                            ConfigStore.lastConfig = nil
+                        end
+
                         return true
                     end
                 end
@@ -1878,6 +1884,8 @@ RefreshConfigList = function()
                 local success, message = applyConfigData(savedData)
 
                 if success then
+                    ConfigStore.lastConfig = configName
+                    writeConfigStore()
                     ConfigStatus.Text = "Loaded: " .. configName
                 else
                     ConfigStatus.Text = message or "Could not load config."
@@ -1886,6 +1894,10 @@ RefreshConfigList = function()
 
             deleteButton.MouseButton1Click:Connect(function()
                 ConfigStore.configs[configName] = nil
+
+                if ConfigStore.lastConfig == configName then
+                    ConfigStore.lastConfig = nil
+                end
 
                 local success, message = writeConfigStore()
 
@@ -2030,6 +2042,7 @@ SaveConfigButton.MouseButton1Click:Connect(function()
     end
 
     ConfigStore.configs[configName] = makeConfigSnapshot()
+    ConfigStore.lastConfig = configName
 
     local success, message = writeConfigStore()
 
@@ -2056,7 +2069,37 @@ end)
 local configLoadSuccess, configLoadMessage = loadConfigStore()
 
 if configLoadSuccess then
-    ConfigStatus.Text = "Configs are saved separately for your player."
+    local autoConfigName = ConfigStore.lastConfig
+
+    if not autoConfigName or not ConfigStore.configs[autoConfigName] then
+        local names = {}
+
+        for name in pairs(ConfigStore.configs) do
+            if type(name) == "string" then
+                table.insert(names, name)
+            end
+        end
+
+        table.sort(names, function(a, b)
+            return string.lower(a) < string.lower(b)
+        end)
+
+        autoConfigName = names[1]
+    end
+
+    if autoConfigName and ConfigStore.configs[autoConfigName] then
+        local applied = applyConfigData(ConfigStore.configs[autoConfigName])
+
+        if applied then
+            ConfigStore.lastConfig = autoConfigName
+            ConfigStatus.Text = "Auto-loaded: " .. autoConfigName
+            writeConfigStore()
+        else
+            ConfigStatus.Text = "Could not auto-load config."
+        end
+    else
+        ConfigStatus.Text = "Configs are saved separately for your player."
+    end
 else
     ConfigStatus.Text = tostring(configLoadMessage)
 end
