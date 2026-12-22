@@ -1,0 +1,271 @@
+local NOS_HUB = {
+    Name = "NOS-Hub",
+    Version = "3.0",
+
+
+    PlaceScripts = {
+        [3351674303] = "https://raw.githubusercontent.com/rizz12351/NOS-Hub/refs/heads/main/NOS-Hub%20DRV%20EMP",
+
+        [] = "",
+    }
+}
+
+
+local Players = game:GetService("Players")
+local CoreGui = game:GetService("CoreGui")
+
+local Player = Players.LocalPlayer
+
+
+local Theme = {
+    Main = Color3.fromRGB(15, 23, 34),
+    Panel = Color3.fromRGB(24, 37, 53),
+    Accent = Color3.fromRGB(115, 195, 255),
+    Text = Color3.fromRGB(240, 245, 255),
+    Muted = Color3.fromRGB(145, 160, 180),
+    Border = Color3.fromRGB(48, 68, 91),
+    Red = Color3.fromRGB(255, 95, 105),
+    Green = Color3.fromRGB(100, 220, 150),
+    Orange = Color3.fromRGB(255, 170, 90)
+}
+
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "NOSHubLoader"
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.ResetOnSpawn = false
+
+pcall(function()
+    ScreenGui.Parent = CoreGui
+end)
+
+if not ScreenGui.Parent then
+    ScreenGui.Parent = Player:WaitForChild("PlayerGui")
+end
+
+
+local Main = Instance.new("Frame")
+Main.Name = "Main"
+Main.Size = UDim2.fromOffset(360, 190)
+Main.Position = UDim2.fromScale(0.5, 0.5)
+Main.AnchorPoint = Vector2.new(0.5, 0.5)
+Main.BackgroundColor3 = Theme.Main
+Main.BorderSizePixel = 0
+Main.Parent = ScreenGui
+
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 12)
+
+local Stroke = Instance.new("UIStroke")
+Stroke.Color = Theme.Border
+Stroke.Transparency = 0.2
+Stroke.Parent = Main
+
+
+local Header = Instance.new("Frame")
+Header.Name = "Header"
+Header.Size = UDim2.new(1, 0, 0, 48)
+Header.BackgroundColor3 = Theme.Panel
+Header.BorderSizePixel = 0
+Header.Parent = Main
+
+Instance.new("UICorner", Header).CornerRadius = UDim.new(0, 12)
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, -110, 1, 0)
+Title.Position = UDim2.fromOffset(16, 0)
+Title.BackgroundTransparency = 1
+Title.Text = "NOS-Hub"
+Title.TextColor3 = Theme.Accent
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 19
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Parent = Header
+
+local Version = Instance.new("TextLabel")
+Version.Size = UDim2.fromOffset(45, 20)
+Version.Position = UDim2.new(1, -100, 0, 14)
+Version.BackgroundTransparency = 1
+Version.Text = "v" .. NOS_HUB.Version
+Version.TextColor3 = Theme.Muted
+Version.Font = Enum.Font.Gotham
+Version.TextSize = 11
+Version.Parent = Header
+
+
+local CloseButton = Instance.new("TextButton")
+CloseButton.Name = "CloseButton"
+CloseButton.Size = UDim2.fromOffset(28, 28)
+CloseButton.Position = UDim2.new(1, -36, 0, 10)
+CloseButton.BackgroundColor3 = Theme.Main
+CloseButton.Text = "×"
+CloseButton.TextColor3 = Theme.Muted
+CloseButton.Font = Enum.Font.GothamMedium
+CloseButton.TextSize = 22
+CloseButton.AutoButtonColor = false
+CloseButton.Parent = Header
+
+Instance.new("UICorner", CloseButton).CornerRadius = UDim.new(0, 7)
+
+local CloseStroke = Instance.new("UIStroke")
+CloseStroke.Color = Theme.Border
+CloseStroke.Parent = CloseButton
+
+CloseButton.MouseEnter:Connect(function()
+    CloseButton.BackgroundColor3 = Theme.Red
+    CloseButton.TextColor3 = Color3.new(1, 1, 1)
+end)
+
+CloseButton.MouseLeave:Connect(function()
+    CloseButton.BackgroundColor3 = Theme.Main
+    CloseButton.TextColor3 = Theme.Muted
+end)
+
+local Closed = false
+
+CloseButton.MouseButton1Click:Connect(function()
+    Closed = true
+    ScreenGui:Destroy()
+end)
+
+
+local Status = Instance.new("TextLabel")
+Status.Size = UDim2.new(1, -32, 0, 45)
+Status.Position = UDim2.fromOffset(16, 65)
+Status.BackgroundTransparency = 1
+Status.Text = "Checking current game..."
+Status.TextColor3 = Theme.Text
+Status.Font = Enum.Font.Gotham
+Status.TextSize = 13
+Status.TextXAlignment = Enum.TextXAlignment.Left
+Status.TextWrapped = true
+Status.Parent = Main
+
+
+local StatusIndicator = Instance.new("Frame")
+StatusIndicator.Size = UDim2.fromOffset(7, 7)
+StatusIndicator.Position = UDim2.fromOffset(17, 128)
+StatusIndicator.BackgroundColor3 = Theme.Accent
+StatusIndicator.BorderSizePixel = 0
+StatusIndicator.Parent = Main
+
+Instance.new("UICorner", StatusIndicator).CornerRadius = UDim.new(1, 0)
+
+
+local StatusDetail = Instance.new("TextLabel")
+StatusDetail.Size = UDim2.new(1, -45, 0, 20)
+StatusDetail.Position = UDim2.fromOffset(31, 122)
+StatusDetail.BackgroundTransparency = 1
+StatusDetail.Text = "Initializing..."
+StatusDetail.TextColor3 = Theme.Muted
+StatusDetail.Font = Enum.Font.Gotham
+StatusDetail.TextSize = 11
+StatusDetail.TextXAlignment = Enum.TextXAlignment.Left
+StatusDetail.Parent = Main
+
+
+local function SetStatus(TitleText, DetailText, Color)
+    if Closed or not ScreenGui.Parent then
+        return
+    end
+
+    Status.Text = TitleText
+    StatusDetail.Text = DetailText
+    StatusIndicator.BackgroundColor3 = Color
+end
+
+
+local PlaceId = game.PlaceId
+local ScriptURL = NOS_HUB.PlaceScripts[PlaceId]
+
+
+if ScriptURL then
+
+    SetStatus(
+        "Supported game detected",
+        "Preparing NOS-Hub module...",
+        Theme.Accent
+    )
+
+    task.wait(0.5)
+
+    if Closed then
+        return
+    end
+
+    SetStatus(
+        "Downloading module...",
+        "Fetching script from GitHub",
+        Theme.Accent
+    )
+
+    local Success, Error = pcall(function()
+
+        local Source = game:HttpGet(ScriptURL)
+
+        assert(
+            type(Source) == "string" and #Source > 0,
+            "Downloaded script is empty"
+        )
+
+        local Script, CompileError = loadstring(Source)
+
+        assert(
+            Script,
+            CompileError or "Script compilation failed"
+        )
+
+        if Closed then
+            return
+        end
+
+        SetStatus(
+            "Executing module...",
+            "Starting NOS-Hub",
+            Theme.Accent
+        )
+
+        Script()
+
+    end)
+
+    if Closed then
+        return
+    end
+
+    if Success then
+
+        SetStatus(
+            "Module loaded successfully",
+            "NOS-Hub is ready.",
+            Theme.Green
+        )
+
+        task.wait(1.5)
+
+        if not Closed and ScreenGui.Parent then
+            ScreenGui:Destroy()
+        end
+
+    else
+
+        SetStatus(
+            "Failed to load module",
+            tostring(Error),
+            Theme.Red
+        )
+
+        warn("[NOS-Hub] Loader error: " .. tostring(Error))
+
+    end
+
+else
+
+    SetStatus(
+        "Unsupported game",
+        "Place ID: " .. tostring(PlaceId),
+        Theme.Orange
+    )
+
+    warn("[NOS-Hub] No script assigned to Place ID: " .. tostring(PlaceId))
+
+end
