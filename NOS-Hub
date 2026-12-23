@@ -6,7 +6,7 @@ local NOS_HUB = {
     PlaceScripts = {
         [3351674303] = "https://raw.githubusercontent.com/rizz12351/NOS-Hub/refs/heads/main/NOS-Hub%20DRV%20EMP",
 
-        [] = "",
+        [123] = "123",
     }
 }
 
